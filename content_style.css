@@ -20,10 +20,10 @@
 
 /* Circular PiP trigger button */
 .pip-button {
-  width: 32px !important;
-  height: 32px !important;
-  min-width: 32px !important;
-  min-height: 32px !important;
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
   border: none !important;
   border-radius: 50% !important;
   background: rgba(0, 0, 0, 0.78) !important;
@@ -53,8 +53,8 @@
 }
 
 .pip-button svg {
-  width: 18px !important;
-  height: 18px !important;
+  width: 24px !important;
+  height: 24px !important;
   stroke: white !important;
   stroke-width: 2.5 !important;
   fill: none !important;

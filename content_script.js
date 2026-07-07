@@ -135,8 +135,33 @@ function positionOverlay(video) {
     return;
   }
 
-  overlay.style.top = `${Math.max(0, rect.top + 8)}px`;
-  overlay.style.left = `${Math.max(0, rect.right - 40)}px`;
+  const visibleLeft = Math.max(0, rect.left);
+  const visibleTop = Math.max(0, rect.top);
+  const visibleRight = Math.min(window.innerWidth, rect.right);
+  const visibleBottom = Math.min(window.innerHeight, rect.bottom);
+  const visibleWidth = visibleRight - visibleLeft;
+  const visibleHeight = visibleBottom - visibleTop;
+
+  if (visibleWidth <= 0 || visibleHeight <= 0) {
+    hideOverlay();
+    return;
+  }
+
+  const inset = 8;
+  const button = overlay.querySelector('.pip-button');
+  const overlayWidth = button?.offsetWidth || overlay.offsetWidth || 44;
+  const overlayHeight = button?.offsetHeight || overlay.offsetHeight || 44;
+  const left =
+    visibleWidth > overlayWidth + inset * 2
+      ? visibleRight - overlayWidth - inset
+      : visibleLeft + Math.max(0, (visibleWidth - overlayWidth) / 2);
+  const top =
+    visibleHeight > overlayHeight + inset * 2
+      ? visibleTop + inset
+      : visibleTop + Math.max(0, (visibleHeight - overlayHeight) / 2);
+
+  overlay.style.top = `${top}px`;
+  overlay.style.left = `${left}px`;
   overlay.classList.add('pip-visible');
 }
 
@@ -156,8 +181,65 @@ function scheduleOverlayHide() {
   hideOverlayTimer = window.setTimeout(hideOverlay, 120);
 }
 
+function isYouTubePage() {
+  return location.hostname === 'youtube.com' || location.hostname.endsWith('.youtube.com');
+}
+
+function isVisibleInViewport(element) {
+  const rect = element.getBoundingClientRect();
+  const style = window.getComputedStyle(element);
+
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.right > 0 &&
+    rect.bottom > 0 &&
+    rect.left < window.innerWidth &&
+    rect.top < window.innerHeight &&
+    style.display !== 'none' &&
+    style.visibility !== 'hidden' &&
+    style.opacity !== '0'
+  );
+}
+
+/**
+ * YouTube renders its floating mini player inside <ytd-miniplayer>. While it is
+ * open, suppress our overlay across the whole page so it cannot overlap the
+ * mini player's close button or controls.
+ */
+function isYouTubeMiniPlayerActive() {
+  if (!isYouTubePage()) {
+    return false;
+  }
+
+  const miniPlayer = document.querySelector('ytd-miniplayer');
+  if (!miniPlayer) {
+    return false;
+  }
+
+  const hasActiveState =
+    miniPlayer.hasAttribute('active') ||
+    miniPlayer.hasAttribute('enabled') ||
+    miniPlayer.hasAttribute('is-active') ||
+    miniPlayer.hasAttribute('opened') ||
+    miniPlayer.classList.contains('active');
+
+  if (hasActiveState) {
+    return isVisibleInViewport(miniPlayer);
+  }
+
+  // Some YouTube builds do not expose a stable active attribute; geometry is a
+  // practical fallback because the mini player is fixed in the viewport.
+  return Boolean(miniPlayer.querySelector('video')) && isVisibleInViewport(miniPlayer);
+}
+
 function showOverlayForVideo(video) {
   if (!extensionEnabled) {
+    return;
+  }
+
+  if (isYouTubeMiniPlayerActive()) {
+    hideOverlay();
     return;
   }
 
@@ -220,6 +302,11 @@ function handlePointerMove(event) {
       return;
     }
 
+    if (isYouTubeMiniPlayerActive()) {
+      hideOverlay();
+      return;
+    }
+
     const video = findVideoAtPoint(lastPointerClientX, lastPointerClientY);
     if (video) {
       if (hideOverlayTimer) {
@@ -251,6 +338,10 @@ function enhanceVideoElement(video) {
   video.addEventListener('mouseenter', () => showOverlayForVideo(video));
   video.addEventListener('mousemove', () => {
     if (activeVideo === video) {
+      if (isYouTubeMiniPlayerActive()) {
+        hideOverlay();
+        return;
+      }
       positionOverlay(video);
     }
   });
@@ -270,6 +361,11 @@ function scanForVideos(root = document) {
  */
 async function handlePipRequest(video, button) {
   if (button?.disabled) {
+    return;
+  }
+
+  if (isYouTubeMiniPlayerActive()) {
+    hideOverlay();
     return;
   }
 
@@ -339,6 +435,10 @@ document.addEventListener('keydown', (event) => {
 
   // The shortcut only applies while the cursor is currently over a detected video.
   if (!extensionEnabled || !hoveredVideo?.isConnected) {
+    return;
+  }
+
+  if (isYouTubeMiniPlayerActive()) {
     return;
   }
 
