@@ -1,0 +1,77 @@
+/* Page-level Picture-in-Picture button container. */
+.pip-button-container {
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.2s ease !important;
+  contain: layout style !important;
+}
+
+/* The content script toggles this when a video is hovered. */
+.pip-button-container.pip-visible {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.pip-button-container.pip-extension-disabled {
+  display: none !important;
+}
+
+/* Circular PiP trigger button */
+.pip-button {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  min-height: 32px !important;
+  border: none !important;
+  border-radius: 50% !important;
+  background: rgba(0, 0, 0, 0.78) !important;
+  color: white !important;
+  cursor: pointer !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
+  transition: background 0.2s ease, transform 0.1s ease !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+}
+
+.pip-button:hover {
+  background: rgba(0, 0, 0, 0.9) !important;
+  transform: scale(1.1) !important;
+}
+
+.pip-button:active {
+  transform: scale(0.95);
+}
+
+.pip-button:focus {
+  outline: 2px solid #4285f4;
+  outline-offset: 2px;
+}
+
+.pip-button svg {
+  width: 18px !important;
+  height: 18px !important;
+  stroke: white !important;
+  stroke-width: 2.5 !important;
+  fill: none !important;
+}
+
+.pip-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.pip-button:disabled:hover {
+  background: rgba(0, 0, 0, 0.7);
+  transform: none;
+}
+
+/* Fullscreen: keep the overlay above page chrome when the page allows it. */
+.pip-button-container:fullscreen {
+  z-index: 2147483647;
+}
