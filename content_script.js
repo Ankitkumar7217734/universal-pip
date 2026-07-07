@@ -27,6 +27,9 @@ let pointerMoveFrame = 0;
 let lastPointerClientX = null;
 let lastPointerClientY = null;
 
+// Remembers the most recent PiP video so "P" can restore it after hiding
+let lastPipVideo = null;
+
 // SVG icon markup for the PiP button (inline to avoid extra network requests)
 const PIP_ICON_SVG = `
   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -407,6 +410,7 @@ async function handlePipRequest(video, button) {
         await document.exitPictureInPicture();
       } else {
         await video.requestPictureInPicture();
+        lastPipVideo = video;
       }
       return;
     }
@@ -456,13 +460,33 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
+  if (!extensionEnabled) {
+    return;
+  }
+
+  // A PiP window is open: "P" hides it from anywhere on the page. The video
+  // keeps playing in the tab (audio continues) — press "P" again to restore.
+  if (document.pictureInPictureElement) {
+    event.preventDefault();
+    event.stopPropagation();
+    document.exitPictureInPicture().catch(() => {});
+    return;
+  }
+
   const hoveredVideo =
     lastPointerClientX === null || lastPointerClientY === null
       ? activeVideo
       : findVideoAtPoint(lastPointerClientX, lastPointerClientY);
 
-  // The shortcut only applies while the cursor is currently over a detected video.
-  if (!extensionEnabled || !hoveredVideo?.isConnected) {
+  // Prefer the video under the cursor; otherwise fall back to the video that
+  // was last shown in PiP so a hidden window can be restored without hovering.
+  const targetVideo = hoveredVideo?.isConnected
+    ? hoveredVideo
+    : lastPipVideo?.isConnected
+      ? lastPipVideo
+      : null;
+
+  if (!targetVideo) {
     return;
   }
 
@@ -472,8 +496,12 @@ document.addEventListener('keydown', (event) => {
 
   event.preventDefault();
   event.stopPropagation();
-  showOverlayForVideo(hoveredVideo);
-  handlePipRequest(hoveredVideo, overlayContainer?.querySelector('.pip-button'));
+
+  if (targetVideo === hoveredVideo) {
+    showOverlayForVideo(targetVideo);
+  }
+
+  handlePipRequest(targetVideo, overlayContainer?.querySelector('.pip-button'));
 }, true);
 
 /**

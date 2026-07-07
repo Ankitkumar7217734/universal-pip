@@ -7,6 +7,7 @@ A cross-browser web extension (Chrome / Chromium + Firefox) that adds a Picture-
 - Detects all `<video>` elements on the current page (including dynamically added ones).
 - Shows a PiP button overlay when the cursor hovers over a video.
 - Click the button, or press **P** while hovering, to toggle Picture-in-Picture.
+- While a PiP window is open, press **P** anywhere on the page to hide it — the video keeps playing in the tab (audio continues). Press **P** again to bring the same video back into PiP.
 - On Chromium (Chrome / Edge / Brave): uses the native `video.requestPictureInPicture()` API.
 - On Firefox (no native PiP API on videos): falls back to a small floating popup window that plays the video stream captured via `video.captureStream()`.
   - Secondary fallback: `tabs.captureVisibleTab` snapshots.
