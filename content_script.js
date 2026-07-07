@@ -233,8 +233,31 @@ function isYouTubeMiniPlayerActive() {
   return Boolean(miniPlayer.querySelector('video')) && isVisibleInViewport(miniPlayer);
 }
 
+/**
+ * YouTube plays muted inline previews when the cursor rests on a thumbnail
+ * (home page, search results, related videos, shorts shelves). Those are
+ * throwaway preview players, not the real video, so the PiP button should
+ * only appear on actual player surfaces such as the watch page.
+ */
+function isYouTubeInlinePreview(video) {
+  if (!isYouTubePage()) {
+    return false;
+  }
+
+  return Boolean(
+    video.closest(
+      'ytd-video-preview, #inline-preview-player, ytd-moving-thumbnail-renderer, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2'
+    )
+  );
+}
+
 function showOverlayForVideo(video) {
   if (!extensionEnabled) {
+    return;
+  }
+
+  if (isYouTubeInlinePreview(video)) {
+    hideOverlay();
     return;
   }
 
@@ -258,6 +281,10 @@ function findVideoAtPoint(clientX, clientY) {
   enhancedVideoElements.forEach((video) => {
     if (!video.isConnected) {
       enhancedVideoElements.delete(video);
+      return;
+    }
+
+    if (isYouTubeInlinePreview(video)) {
       return;
     }
 
@@ -424,7 +451,8 @@ function shouldIgnorePipKeyboardShortcut(event) {
 }
 
 document.addEventListener('keydown', (event) => {
-  if (event.key.toLowerCase() !== 'p' || shouldIgnorePipKeyboardShortcut(event)) {
+  // Some sites dispatch synthetic KeyboardEvents without a `key` property.
+  if (event.key?.toLowerCase() !== 'p' || shouldIgnorePipKeyboardShortcut(event)) {
     return;
   }
 
