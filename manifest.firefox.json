@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Universal Picture-in-Picture",
-  "version": "1.0.0",
-  "description": "Cross-browser Picture-in-Picture extension with Firefox fallback using popup window",
+  "version": "1.3.0",
+  "description": "Adds a Picture-in-Picture button to any video on the web. Hover a video, click the button — the video floats in a mini window while you browse.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -18,7 +18,7 @@
     }
   },
   "background": {
-    "service_worker": "background.js"
+    "scripts": ["polyfill/browser-polyfill.min.js", "background.js"]
   },
   "content_scripts": [
     {
@@ -33,31 +33,18 @@
     }
   ],
   "permissions": [
-    "tabs",
-    "storage",
-    "scripting",
-    "activeTab"
+    "storage"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "pip_window.html",
-        "pip_window.js",
-        "polyfill/browser-polyfill.min.js"
-      ],
-      "matches": ["<all_urls>"]
-    }
-  ],
-  "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
-  },
   "browser_specific_settings": {
     "gecko": {
       "id": "universal-pip@example.com",
-      "strict_min_version": "109.0"
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   }
 }

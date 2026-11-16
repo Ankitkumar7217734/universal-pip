@@ -27,16 +27,37 @@ let pointerMoveFrame = 0;
 let lastPointerClientX = null;
 let lastPointerClientY = null;
 
-// Remembers the most recent PiP video so "P" can restore it after hiding
+// Remembers the most recent PiP video so "P" can restore it after hiding.
+// Restoring is armed only when the user hid PiP with "P" itself — closing the
+// PiP window through any other route must not leave a lurking keyboard trigger.
 let lastPipVideo = null;
+let pipRestoreArmed = false;
+let pendingPExit = false;
 
-// SVG icon markup for the PiP button (inline to avoid extra network requests)
-const PIP_ICON_SVG = `
-  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-    <rect x="2" y="4" width="14" height="10" rx="1"></rect>
-    <rect x="10" y="12" width="12" height="10" rx="1"></rect>
-  </svg>
-`;
+// SVG namespace for building the PiP icon via DOM APIs (avoids innerHTML)
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * Builds the PiP icon as an inline <svg> with two rounded rects.
+ */
+function createPipIconSvg() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+
+  for (const [x, y, width, height] of [[2, 4, 14, 10], [10, 12, 12, 10]]) {
+    const rect = document.createElementNS(SVG_NS, 'rect');
+    rect.setAttribute('x', String(x));
+    rect.setAttribute('y', String(y));
+    rect.setAttribute('width', String(width));
+    rect.setAttribute('height', String(height));
+    rect.setAttribute('rx', '1');
+    svg.appendChild(rect);
+  }
+
+  return svg;
+}
 
 /**
  * Returns true when the browser exposes the standard Picture-in-Picture API on videos.
@@ -61,7 +82,7 @@ function createPipButton() {
   button.className = 'pip-button';
   button.title = 'Picture in Picture';
   button.setAttribute('aria-label', 'Picture in Picture');
-  button.innerHTML = PIP_ICON_SVG;
+  button.appendChild(createPipIconSvg());
 
   button.addEventListener('click', async (event) => {
     // Prevent the click from bubbling to underlying page handlers (e.g. play/pause)
@@ -99,8 +120,11 @@ function getOverlayContainer() {
 }
 
 function applyEnabledState() {
-  const overlay = getOverlayContainer();
-  overlay.classList.toggle('pip-extension-disabled', !extensionEnabled);
+  // The overlay is created lazily on first hover, so a disabled extension
+  // injects no DOM into pages that never show the button.
+  if (overlayContainer?.isConnected) {
+    overlayContainer.classList.toggle('pip-extension-disabled', !extensionEnabled);
+  }
   if (!extensionEnabled) {
     hideOverlay();
   }
@@ -205,6 +229,10 @@ function isVisibleInViewport(element) {
   );
 }
 
+// Memoization for isYouTubeMiniPlayerActive, which runs on every pointermove
+let miniPlayerCache = { value: false, at: 0 };
+const MINIPLAYER_CACHE_MS = 200;
+
 /**
  * YouTube renders its floating mini player inside <ytd-miniplayer>. While it is
  * open, suppress our overlay across the whole page so it cannot overlap the
@@ -215,25 +243,34 @@ function isYouTubeMiniPlayerActive() {
     return false;
   }
 
+  // querySelector + getComputedStyle per pointer move is too hot to redo raw;
+  // a short cache keeps hover latency while cutting most of the work.
+  const now = performance.now();
+  if (now - miniPlayerCache.at < MINIPLAYER_CACHE_MS) {
+    return miniPlayerCache.value;
+  }
+
+  let result = false;
   const miniPlayer = document.querySelector('ytd-miniplayer');
-  if (!miniPlayer) {
-    return false;
+  if (miniPlayer) {
+    const hasActiveState =
+      miniPlayer.hasAttribute('active') ||
+      miniPlayer.hasAttribute('enabled') ||
+      miniPlayer.hasAttribute('is-active') ||
+      miniPlayer.hasAttribute('opened') ||
+      miniPlayer.classList.contains('active');
+
+    if (hasActiveState) {
+      result = isVisibleInViewport(miniPlayer);
+    } else {
+      // Some YouTube builds do not expose a stable active attribute; geometry
+      // is a practical fallback because the mini player is fixed in the viewport.
+      result = Boolean(miniPlayer.querySelector('video')) && isVisibleInViewport(miniPlayer);
+    }
   }
 
-  const hasActiveState =
-    miniPlayer.hasAttribute('active') ||
-    miniPlayer.hasAttribute('enabled') ||
-    miniPlayer.hasAttribute('is-active') ||
-    miniPlayer.hasAttribute('opened') ||
-    miniPlayer.classList.contains('active');
-
-  if (hasActiveState) {
-    return isVisibleInViewport(miniPlayer);
-  }
-
-  // Some YouTube builds do not expose a stable active attribute; geometry is a
-  // practical fallback because the mini player is fixed in the viewport.
-  return Boolean(miniPlayer.querySelector('video')) && isVisibleInViewport(miniPlayer);
+  miniPlayerCache = { value: result, at: now };
+  return result;
 }
 
 /**
@@ -366,15 +403,6 @@ function enhanceVideoElement(video) {
   enhancedVideoElements.add(video);
 
   video.addEventListener('mouseenter', () => showOverlayForVideo(video));
-  video.addEventListener('mousemove', () => {
-    if (activeVideo === video) {
-      if (isYouTubeMiniPlayerActive()) {
-        hideOverlay();
-        return;
-      }
-      positionOverlay(video);
-    }
-  });
   video.addEventListener('mouseleave', scheduleOverlayHide);
 }
 
@@ -384,6 +412,20 @@ function enhanceVideoElement(video) {
 function scanForVideos(root = document) {
   const videos = root.querySelectorAll('video');
   videos.forEach(enhanceVideoElement);
+}
+
+/**
+ * Reads the popup preference: open the floating player even when the browser
+ * has native Picture-in-Picture. Read fresh on every request so changing the
+ * popup applies to already-open tabs immediately.
+ */
+async function shouldPreferFloatingPlayer() {
+  try {
+    const stored = await browser.storage.sync.get('preferFloatingPip');
+    return stored.preferFloatingPip === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -403,9 +445,11 @@ async function handlePipRequest(video, button) {
     button.disabled = true;
   }
 
+  const nativePipAvailable = supportsNativePictureInPicture();
+
   try {
-    if (supportsNativePictureInPicture()) {
-      // Chromium / Edge / Brave path — use the built-in PiP API
+    if (nativePipAvailable && !(await shouldPreferFloatingPlayer())) {
+      // Native path (default on Chromium) — the browser's built-in PiP window
       if (document.pictureInPictureElement === video) {
         await document.exitPictureInPicture();
       } else {
@@ -415,18 +459,33 @@ async function handlePipRequest(video, button) {
       return;
     }
 
-    // Firefox fallback — ask the background worker to open the floating popup window
-    const videoId = video.dataset.pipVideoId;
-    if (!videoId) {
-      throw new Error('Video is missing a PiP id');
+    // Floating-player path: Firefox always, Chromium when opted in via popup.
+    // Uses the extension's own player window with a fully custom control bar.
+    try {
+      const videoId = video.dataset.pipVideoId;
+      if (!videoId) {
+        throw new Error('Video is missing a PiP id');
+      }
+
+      await browser.runtime.sendMessage({
+        action: 'openPipWindow',
+        videoId,
+        videoRect: video.getBoundingClientRect(),
+        pageUrl: window.location.href
+      });
+      return;
+    } catch (floatingError) {
+      console.warn('[Universal PiP] Floating player unavailable, trying native PiP:', floatingError);
     }
 
-    await browser.runtime.sendMessage({
-      action: 'openPipWindow',
-      videoId,
-      videoRect: video.getBoundingClientRect(),
-      pageUrl: window.location.href
-    });
+    // The floating player could not open — fall back to native PiP if present
+    if (nativePipAvailable) {
+      await video.requestPictureInPicture();
+      lastPipVideo = video;
+      return;
+    }
+
+    throw new Error('Floating player failed and native Picture-in-Picture is unavailable');
   } catch (error) {
     console.error('[Universal PiP] Failed to enter Picture-in-Picture:', error);
   } finally {
@@ -469,7 +528,10 @@ document.addEventListener('keydown', (event) => {
   if (document.pictureInPictureElement) {
     event.preventDefault();
     event.stopPropagation();
-    document.exitPictureInPicture().catch(() => {});
+    pendingPExit = true;
+    document.exitPictureInPicture().catch(() => {
+      pendingPExit = false;
+    });
     return;
   }
 
@@ -478,11 +540,11 @@ document.addEventListener('keydown', (event) => {
       ? activeVideo
       : findVideoAtPoint(lastPointerClientX, lastPointerClientY);
 
-  // Prefer the video under the cursor; otherwise fall back to the video that
-  // was last shown in PiP so a hidden window can be restored without hovering.
+  // Prefer the video under the cursor. Otherwise fall back to the last PiP
+  // video, but only when "P" itself armed the restore (see leave handler).
   const targetVideo = hoveredVideo?.isConnected
     ? hoveredVideo
-    : lastPipVideo?.isConnected
+    : pipRestoreArmed && lastPipVideo?.isConnected
       ? lastPipVideo
       : null;
 
@@ -503,6 +565,17 @@ document.addEventListener('keydown', (event) => {
 
   handlePipRequest(targetVideo, overlayContainer?.querySelector('.pip-button'));
 }, true);
+
+// Track how native PiP exits so "P" restore only arms after a "P"-key hide.
+document.addEventListener('enterpictureinpicture', () => {
+  pipRestoreArmed = false;
+  pendingPExit = false;
+});
+
+document.addEventListener('leavepictureinpicture', () => {
+  pipRestoreArmed = pendingPExit;
+  pendingPExit = false;
+});
 
 /**
  * Finds a video by the data attribute written during enhancement.
@@ -549,14 +622,34 @@ function startStreamingToPort(video, port) {
   const recorderOptions = mimeType ? { mimeType } : undefined;
   const recorder = new MediaRecorder(stream, recorderOptions);
 
+  // Once the receiving window is gone, the final dataavailable event fired by
+  // recorder.stop() must not try to post through the dead port.
+  let portDead = false;
+
   recorder.addEventListener('dataavailable', (event) => {
-    if (!event.data || event.data.size === 0) {
+    if (portDead || !event.data || event.data.size === 0) {
       return;
     }
 
-    // ArrayBuffers are structured-cloneable across extension ports
+    // Port messages leaving content scripts are JSON-serialized on Chromium,
+    // so ArrayBuffers cannot ride through as-is (they arrive as empty
+    // objects). Ship the bytes base64-encoded instead — works on Firefox too.
     event.data.arrayBuffer().then((buffer) => {
-      port.postMessage({ type: 'chunk', buffer, mimeType: mimeType || event.data.type });
+      if (portDead) {
+        return;
+      }
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      const SLICE = 0x8000;
+      for (let i = 0; i < bytes.length; i += SLICE) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + SLICE));
+      }
+      try {
+        port.postMessage({ type: 'chunk', b64: btoa(binary), mimeType: mimeType || event.data.type });
+      } catch {
+        // The port died between the check and the send; onDisconnect cleans up.
+        portDead = true;
+      }
     });
   });
 
@@ -574,6 +667,7 @@ function startStreamingToPort(video, port) {
   });
 
   port.onDisconnect.addListener(() => {
+    portDead = true;
     if (recorder.state !== 'inactive') {
       recorder.stop();
     }
@@ -628,7 +722,9 @@ function handleRuntimeMessage(message, sender) {
  * Long-lived port used by pip_window.html to receive streamed video chunks.
  */
 browser.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'pip-stream') {
+  // Port names carry a per-window suffix (pip-stream:<id>) so several floater
+  // windows can stream at once without clobbering each other's recorder.
+  if (!port.name.startsWith('pip-stream')) {
     return;
   }
 
@@ -694,7 +790,6 @@ observer.observe(document.documentElement, {
 });
 
 document.addEventListener('pointermove', handlePointerMove, true);
-document.addEventListener('mousemove', handlePointerMove, true);
 
 window.addEventListener('scroll', () => {
   if (activeVideo) {

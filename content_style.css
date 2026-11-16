@@ -70,8 +70,3 @@
   background: rgba(0, 0, 0, 0.7);
   transform: none;
 }
-
-/* Fullscreen: keep the overlay above page chrome when the page allows it. */
-.pip-button-container:fullscreen {
-  z-index: 2147483647;
-}
